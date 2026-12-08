@@ -1,1 +1,3 @@
 target/
+# Nargo's default local inputs. Real identity secrets must never be committed.
+/Prover.toml
