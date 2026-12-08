@@ -14,6 +14,22 @@ semaphore = { git = "https://github.com/worldcoin/semaphore-rs" }
 
 The `provekit` feature adds the `provekit` module, which proves a [Noir](https://noir-lang.org) port of the circuit (`noir/semaphore`, tree depth 30) with [ProveKit](https://github.com/worldfnd/ProveKit) instead of Groth16. Identities, trees and nullifier hashes are the same. Building it needs `nargo` 1.0.0-beta.26 on `PATH`: `noirup --version v1.0.0-beta.26`.
 
+ProveKit's debug assertions reject every deserialized proof, and Cargo only reads profile settings from the top-level workspace, so consumers must add these to their own `Cargo.toml` for debug builds:
+
+```toml
+[profile.dev.package.provekit-common]
+debug-assertions = false
+
+[profile.dev.package.provekit-whir]
+debug-assertions = false
+
+[profile.dev.package.provekit-verifier]
+debug-assertions = false
+
+[profile.dev.package.provekit-prover]
+debug-assertions = false
+```
+
 ## Building semaphore circuits
 
 1. Check out submodule (if not done before already): `git submodule update --init --recursive`

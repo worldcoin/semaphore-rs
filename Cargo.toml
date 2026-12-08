@@ -129,7 +129,7 @@ opt-level = 3
 opt-level = 3
 
 # ProveKit checks a debugging-only transcript pattern that is not serialized, so debug assertions
-# reject every deserialized proof. WalletKit sets the same.
+# reject every deserialized proof. Consumers need the same (see the semaphore README).
 [profile.dev.package.provekit-common]
 debug-assertions = false
 
