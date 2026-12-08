@@ -1,0 +1,8 @@
+[package]
+name = "semaphore"
+type = "bin"
+description = "Semaphore membership circuit at depth 30, compatible with the circomlib Poseidon identity commitments, trees and nullifiers of semaphore-rs 0.6."
+license = "MIT"
+
+[dependencies]
+poseidon = { tag = "v0.4.0", git = "https://github.com/noir-lang/poseidon" }

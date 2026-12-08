@@ -1,0 +1,24 @@
+name: Noir
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  semaphore:
+    name: Noir (semaphore)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ./crates/semaphore/noir/semaphore
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 https://github.com/actions/checkout/releases/tag/v7.0.1
+        with:
+          persist-credentials: false
+      - uses: noir-lang/noirup@bedac8fbe6a059177c35e565f9f76db54a795976 # v0.1.5 https://github.com/noir-lang/noirup/releases/tag/v0.1.5
+        with:
+          # ProveKit 1.0.3 requires exactly this toolchain; keep in sync with world-id-protocol.
+          toolchain: v1.0.0-beta.26
+      - run: nargo fmt --check && nargo test
