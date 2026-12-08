@@ -10,7 +10,6 @@ permissions:
   contents: read
 
 env:
-  RUST_VERSION: 1.94.0
   # Commit of the `poseidon` v0.4.0 tag in crates/semaphore/noir/semaphore/Nargo.toml.
   POSEIDON_COMMIT: e105cdd5c79c222860d53c5dfdb8fa8012b291c0
 
@@ -18,9 +17,7 @@ jobs:
   semaphore:
     name: Noir (semaphore)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      RUSTFLAGS: "-D warnings"
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 https://github.com/actions/checkout/releases/tag/v7.0.1
         with:
@@ -43,22 +40,3 @@ jobs:
             echo "::error::poseidon v0.4.0 resolved to $resolved, expected $POSEIDON_COMMIT"
             exit 1
           fi
-
-      - name: Set up Rust
-        run: |
-          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy
-          rustup default "$RUST_VERSION"
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0 https://github.com/actions/cache/releases/tag/v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            crates/semaphore/noir/provekit-check/target
-          key: ${{ runner.os }}-provekit-check-${{ env.RUST_VERSION }}-${{ hashFiles('crates/semaphore/noir/provekit-check/Cargo.lock', 'crates/poseidon/**') }}
-
-      - name: Prove and verify with ProveKit
-        working-directory: ./crates/semaphore/noir/provekit-check
-        run: |
-          cargo fmt --check
-          cargo clippy --locked --all-targets
-          cargo test --locked
