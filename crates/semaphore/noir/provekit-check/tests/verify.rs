@@ -1,5 +1,7 @@
 //! Proves the Semaphore circuit with ProveKit and checks the proof verifies against exactly the
-//! statement it proves. The statement is computed with `semaphore-rs-poseidon`, not the circuit.
+//! statement it proves. The statement is computed with `semaphore-rs-poseidon`, not the circuit, so
+//! a public input that is missing, reordered or computed differently fails the first `verify`. The
+//! rejections then check that ProveKit binds every public input, which the circuit relies on.
 
 use std::{path::Path, process::Command};
 
@@ -123,7 +125,8 @@ fn proof_verifies_only_against_its_statement() {
         );
     }
 
-    // The circuit binds `signal_hash` through its square, which `-signal_hash` shares.
+    // The circuit only constrains the square of `signal_hash`, so this relies on ProveKit binding
+    // the public input itself.
     let mut negated = statement;
     negated[2] = -negated[2];
     assert!(

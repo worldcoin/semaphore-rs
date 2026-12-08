@@ -1,1 +1,3 @@
 target/
+# The root .gitignore ignores lockfiles; this one pins the ProveKit stack the check runs.
+!Cargo.lock

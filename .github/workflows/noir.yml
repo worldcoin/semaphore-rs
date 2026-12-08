@@ -53,13 +53,12 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            ~/.cargo/git
             crates/semaphore/noir/provekit-check/target
-          key: ${{ runner.os }}-provekit-check-${{ env.RUST_VERSION }}-${{ hashFiles('crates/semaphore/noir/provekit-check/Cargo.toml', 'crates/poseidon/**') }}
+          key: ${{ runner.os }}-provekit-check-${{ env.RUST_VERSION }}-${{ hashFiles('crates/semaphore/noir/provekit-check/Cargo.lock', 'crates/poseidon/**') }}
 
       - name: Prove and verify with ProveKit
         working-directory: ./crates/semaphore/noir/provekit-check
         run: |
           cargo fmt --check
-          cargo clippy --release --all-targets
-          cargo test --release
+          cargo clippy --locked --all-targets
+          cargo test --locked

@@ -1,3 +1,4 @@
 target/
-# Nargo's default local inputs. Real identity secrets must never be committed.
-/Prover.toml
+# Nargo input files hold identity secrets; only the manifest is tracked.
+/*.toml
+!/Nargo.toml
