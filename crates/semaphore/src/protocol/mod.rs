@@ -1,190 +1,334 @@
-use acvm::{
-    acir::native_types::WitnessMap,
-    pwg::{ACVMStatus, ACVM},
-};
+use std::collections::HashMap;
+
 use ark_bn254::Fr;
-use bn254_blackbox_solver::Bn254BlackBoxSolver;
-use provekit_common::{
-    InputMap, InputValue, NoirElement, NoirProof, Prover, PublicInputs, WhirR1CSProof,
-};
-use provekit_prover::Prove;
-use provekit_verifier::Verify;
-use semaphore_rs_poseidon::{poseidon::hash2, Poseidon};
+use ark_ff::PrimeField;
+use ark_groth16::{prepare_verifying_key, Groth16};
+use ark_relations::gr1cs::SynthesisError;
+use ark_std::UniformRand;
+use color_eyre::Result;
+use once_cell::sync::Lazy;
+use rand::{thread_rng, Rng};
+use semaphore_rs_ark_circom::ethereum::AffineError;
+use semaphore_rs_ark_circom::CircomReduction;
+use semaphore_rs_depth_config::{get_depth_index, get_supported_depth_count};
+use semaphore_rs_depth_macros::array_for_depths;
+use semaphore_rs_poseidon::Poseidon;
 use semaphore_rs_trees::{Branch, InclusionProof};
-use serde::{Deserialize, Serialize};
+use semaphore_rs_witness::Graph;
 use thiserror::Error;
 
-use crate::circuit;
+use crate::circuit::zkey;
 use crate::identity::Identity;
 use crate::Field;
 
+pub use semaphore_rs_proof::compression;
+pub use semaphore_rs_proof::Proof;
+
 pub mod authentication;
 
-/// The Merkle tree depth of the circuit.
-pub const TREE_DEPTH: usize = 30;
+static WITHESS_GRAPH: [Lazy<Graph>; get_supported_depth_count()] = array_for_depths!(|depth| {
+    Lazy::new(|| {
+        semaphore_rs_witness::init_graph(crate::circuit::graph(depth))
+            .expect("Failed to initialize Graph")
+    })
+});
 
-/// A ProveKit proof of a Semaphore statement.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Proof(WhirR1CSProof);
-
-#[derive(Error, Debug)]
-pub enum ProofError {
-    #[error("unsupported tree depth {0}, the circuit has depth {TREE_DEPTH}")]
-    UnsupportedDepth(usize),
-    #[error("Error converting public input: {0}")]
-    ToFieldError(#[from] ruint::ToFieldError),
-    /// For example, the identity is not the leaf the Merkle proof is for.
-    #[error("the inputs do not satisfy the circuit")]
-    UnsatisfiedConstraints,
-    #[error("Error producing witness: {0}")]
-    WitnessError(&'static str),
-    #[error("Error producing proof: {0}")]
-    ProvingError(String),
+/// Preloads the ZKEY in memory to skip the lazy loading at first verification
+pub fn warmup_for_verification(tree_depth: usize) {
+    let _zkey = zkey(tree_depth);
 }
 
-/// Preloads the verifier to skip the lazy loading at first verification.
-pub fn warmup_for_verification() {
-    circuit::warmup_verifier();
+/// Helper to merkle proof into a bigint vector
+/// TODO: we should create a From trait for this
+fn merkle_proof_to_vec(proof: &InclusionProof<Poseidon>) -> Vec<Field> {
+    proof
+        .0
+        .iter()
+        .map(|x| match x {
+            Branch::Left(value) | Branch::Right(value) => *value,
+        })
+        .collect()
 }
 
 /// Generates the nullifier hash
 #[must_use]
 pub fn generate_nullifier_hash(identity: &Identity, external_nullifier: Field) -> Field {
-    hash2(external_nullifier, identity.nullifier)
+    semaphore_rs_poseidon::poseidon::hash2(external_nullifier, identity.nullifier)
+}
+
+#[derive(Error, Debug)]
+pub enum ProofError {
+    #[error("Error reading circuit key: {0}")]
+    CircuitKeyError(#[from] std::io::Error),
+    #[error("Error producing witness: {0}")]
+    WitnessError(color_eyre::Report),
+    #[error("Error producing proof: {0}")]
+    SynthesisError(#[from] SynthesisError),
+    #[error("Error converting public input: {0}")]
+    ToFieldError(#[from] ruint::ToFieldError),
+    #[error(transparent)]
+    G1AffineError(#[from] AffineError),
 }
 
 /// Generates a semaphore proof
 ///
 /// # Errors
 ///
-/// Returns a [`ProofError`] if an input is not a field element, the Merkle proof does not have
-/// depth [`TREE_DEPTH`], or the inputs do not satisfy the circuit.
+/// Returns a [`ProofError`] if proving fails.
 pub fn generate_proof(
     identity: &Identity,
     merkle_proof: &InclusionProof<Poseidon>,
     external_nullifier_hash: Field,
     signal_hash: Field,
 ) -> Result<Proof, ProofError> {
-    let inputs = circuit_inputs(identity, merkle_proof, external_nullifier_hash, signal_hash)?;
-    let prover = circuit::prover();
-    let witness = solve_witness(&prover, &inputs)?;
-    let proof = prover
-        .prove_with_witness(witness)
-        .map_err(|e| ProofError::ProvingError(format!("{e:#}")))?;
-    Ok(Proof(proof.whir_r1cs_proof))
+    generate_proof_rng(
+        identity,
+        merkle_proof,
+        external_nullifier_hash,
+        signal_hash,
+        &mut thread_rng(),
+    )
+}
+
+/// Generates a semaphore proof from entropy
+///
+/// # Errors
+///
+/// Returns a [`ProofError`] if proving fails.
+pub fn generate_proof_rng(
+    identity: &Identity,
+    merkle_proof: &InclusionProof<Poseidon>,
+    external_nullifier_hash: Field,
+    signal_hash: Field,
+    rng: &mut impl Rng,
+) -> Result<Proof, ProofError> {
+    generate_proof_rs(
+        identity,
+        merkle_proof,
+        external_nullifier_hash,
+        signal_hash,
+        ark_bn254::Fr::rand(rng),
+        ark_bn254::Fr::rand(rng),
+    )
+}
+
+fn generate_proof_rs(
+    identity: &Identity,
+    merkle_proof: &InclusionProof<Poseidon>,
+    external_nullifier_hash: Field,
+    signal_hash: Field,
+    r: ark_bn254::Fr,
+    s: ark_bn254::Fr,
+) -> Result<Proof, ProofError> {
+    let depth = merkle_proof.0.len();
+    let full_assignment =
+        generate_witness(identity, merkle_proof, external_nullifier_hash, signal_hash);
+
+    let zkey = zkey(depth);
+    let ark_proof = Groth16::<_, CircomReduction>::create_proof_with_reduction_and_matrices(
+        &zkey.0,
+        r,
+        s,
+        &zkey.1.matrices,
+        zkey.1.num_instance_variables,
+        zkey.1.num_constraints,
+        full_assignment.as_slice(),
+    )?;
+    let proof = ark_proof.into();
+
+    Ok(proof)
+}
+
+pub fn generate_witness(
+    identity: &Identity,
+    merkle_proof: &InclusionProof<Poseidon>,
+    external_nullifier_hash: Field,
+    signal_hash: Field,
+) -> Vec<Fr> {
+    let depth = merkle_proof.0.len();
+    let inputs = HashMap::from([
+        ("identityNullifier".to_owned(), vec![identity.nullifier]),
+        ("identityTrapdoor".to_owned(), vec![identity.trapdoor]),
+        ("treePathIndices".to_owned(), path_index(merkle_proof)),
+        ("treeSiblings".to_owned(), merkle_proof_to_vec(merkle_proof)),
+        (
+            "externalNullifier".to_owned(),
+            vec![external_nullifier_hash],
+        ),
+        ("signalHash".to_owned(), vec![signal_hash]),
+    ]);
+
+    let graph = &WITHESS_GRAPH
+        [get_depth_index(depth).unwrap_or_else(|| panic!("Depth {depth} not supported"))];
+
+    let witness = semaphore_rs_witness::calculate_witness(inputs, graph).unwrap();
+    witness
+        .into_iter()
+        .map(|x| Fr::from_bigint(x.into()).expect("Couldn't cast U256 to BigInteger"))
+        .collect::<Vec<_>>()
+}
+
+/// Compute path index
+#[must_use]
+pub fn path_index(proof: &InclusionProof<Poseidon>) -> Vec<Field> {
+    proof
+        .0
+        .iter()
+        .map(|branch| match branch {
+            Branch::Left(_) => Field::from(0),
+            Branch::Right(_) => Field::from(1),
+        })
+        .collect()
 }
 
 /// Verifies a given semaphore proof
 ///
-/// Returns `Ok(false)` for any proof that does not prove this statement, including a malformed
-/// one: ProveKit reports both the same way.
-///
 /// # Errors
 ///
-/// Returns a [`ProofError`] if a public input is not a field element.
+/// Returns a [`ProofError`] if verifying fails. Verification failure does not
+/// necessarily mean the proof is incorrect.
 pub fn verify_proof(
     root: Field,
     nullifier_hash: Field,
     signal_hash: Field,
     external_nullifier_hash: Field,
     proof: &Proof,
+    tree_depth: usize,
 ) -> Result<bool, ProofError> {
-    let mut public_inputs = Vec::with_capacity(4);
-    for input in [root, nullifier_hash, signal_hash, external_nullifier_hash] {
-        public_inputs.push(Fr::try_from(input)?);
-    }
-    let proof = NoirProof {
-        public_inputs: PublicInputs::from_vec(public_inputs),
-        whir_r1cs_proof: proof.0.clone(),
-    };
-    Ok(circuit::verifier().verify(&proof).is_ok())
+    let zkey = zkey(tree_depth);
+    let pvk = prepare_verifying_key(&zkey.0.vk);
+
+    let public_inputs = [root, nullifier_hash, signal_hash, external_nullifier_hash]
+        .iter()
+        .map(ark_bn254::Fr::try_from)
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let ark_proof = (*proof).try_into()?;
+    let result = Groth16::<_, CircomReduction>::verify_proof(&pvk, &ark_proof, &public_inputs[..])?;
+    Ok(result)
 }
 
-fn noir_field(value: Field) -> Result<InputValue, ProofError> {
-    Ok(InputValue::Field(NoirElement::from_repr(Fr::try_from(
-        value,
-    )?)))
-}
+#[cfg(test)]
+#[allow(dead_code)]
+mod test {
+    use ark_bn254::Config;
+    use ark_ec::bn::Bn;
+    use ark_groth16::Proof as ArkProof;
+    use rand::SeedableRng as _;
+    use rand_chacha::ChaChaRng;
+    use semaphore_rs_depth_macros::test_all_depths;
+    use serde_json::json;
 
-/// Builds the inputs of the circuit's `main`, computing its public `root` and `nullifier_hash`.
-fn circuit_inputs(
-    identity: &Identity,
-    merkle_proof: &InclusionProof<Poseidon>,
-    external_nullifier_hash: Field,
-    signal_hash: Field,
-) -> Result<InputMap, ProofError> {
-    let depth = merkle_proof.0.len();
-    if depth != TREE_DEPTH {
-        return Err(ProofError::UnsupportedDepth(depth));
+    use super::*;
+    use crate::hash_to_field;
+    use crate::poseidon_tree::LazyPoseidonTree;
+
+    fn arb_proof(seed: u64, depth: usize) -> Proof {
+        // Deterministic randomness for testing
+        let mut rng = ChaChaRng::seed_from_u64(seed);
+
+        // generate identity
+        let mut seed: [u8; 16] = rng.gen();
+        let id = Identity::from_secret(seed.as_mut(), None);
+
+        // generate merkle tree
+        let leaf = Field::from(0);
+        let mut tree = LazyPoseidonTree::new(depth, leaf).derived();
+        tree = tree.update(0, &id.commitment());
+
+        let merkle_proof = tree.proof(0);
+
+        let external_nullifier: [u8; 16] = rng.gen();
+        let external_nullifier_hash = hash_to_field(&external_nullifier);
+
+        let signal: [u8; 16] = rng.gen();
+        let signal_hash = hash_to_field(&signal);
+
+        generate_proof_rng(
+            &id,
+            &merkle_proof,
+            external_nullifier_hash,
+            signal_hash,
+            &mut rng,
+        )
+        .unwrap()
     }
-    // Checked before hashing: Poseidon panics on a value that is not a field element.
-    let external_nullifier = noir_field(external_nullifier_hash)?;
-    let signal_hash = noir_field(signal_hash)?;
 
-    let mut root = identity.commitment();
-    let mut siblings = Vec::with_capacity(TREE_DEPTH);
-    let mut path_bits = Vec::with_capacity(TREE_DEPTH);
-    for branch in &merkle_proof.0 {
-        let (sibling, is_right) = match branch {
-            Branch::Left(sibling) => (*sibling, false),
-            Branch::Right(sibling) => (*sibling, true),
+    #[test_all_depths]
+    fn test_proof_cast_roundtrip(depth: usize) {
+        let proof = arb_proof(123, depth);
+        let ark_proof: ArkProof<Bn<Config>> = proof.try_into().unwrap();
+        let result: Proof = ark_proof.into();
+        assert_eq!(proof, result);
+    }
+
+    #[test_all_depths]
+    fn test_proof_serialize(depth: usize) {
+        let proof = arb_proof(456, depth);
+        let json = serde_json::to_value(proof).unwrap();
+        let valid_values = match depth {
+            16 => json!([
+                [
+                    "0xe4267974945a50a541e90a399ed9211752216a3e4e1cefab1f0bcd8925ea56e",
+                    "0xdd9ada36c50d3f1bf75abe5c5ad7d0a29355b74fc3f604aa108b8886a6ac7f8"
+                ],
+                [
+                    [
+                        "0x1621577ad2f90fe2e7ec6f675751693515c3b7e91ee228f1db47fe3aba7c0450",
+                        "0x2b07bc915b377f8c7126c2d46636632cdbcb426b446a06edf3320939ee4e1911"
+                    ],
+                    [
+                        "0xf40e93e057c7521720448b3d443eac36ff48705312181c41bd78981923be41a",
+                        "0x9ce138011687b44a08b979a85b3b122e7335254a02d4fbae7b38b57653c7eb0"
+                    ]
+                ],
+                [
+                    "0x295b30c0c025a2b176de1220acdb5f95119a8938689d73076f02bb6d01601fbb",
+                    "0xc71250468b955584be8769b047f79614df1176a7a64683f14c27889d47e614"
+                ]
+            ]),
+            20 => json!([
+                [
+                    "0x2296e314c88daf893769f4ed0cad8a7f584b39db6ebd4bba230591b5d78f48b3",
+                    "0x2e5d33bf993b8e4aba7c06ee82ff7dd674857b491c46f53eda4365ecbf3e5fde"
+                ],
+                [
+                    [
+                        "0x277c239fa1cf9e8a7ca65ef09371bee470aad7936583a0b48e60f6a76f17a97c",
+                        "0x2b21c607eff04f704e546451dcd27c5f090639074a54b45e345337e09d0ab3d0"
+                    ],
+                    [
+                        "0x73fde4daa004ecb853159e54b98cdd204e7874008f91581601881c968607451",
+                        "0x171ee4d007b9286d91b581f6d38902e5befc3876b96c71bc178b5f5e8dbf1e40"
+                    ]
+                ],
+                [
+                    "0x25afbb8fef95d8481e9e49b4a94848473794447d032fdde2cd73a0d6318b6c3c",
+                    "0x2a24e19699e2d8495357cf9b65fb215cebbcda2817b1627758a330e57db5c4b9"
+                ]
+            ]),
+            30 => json!([
+                [
+                    "0x19ded61ab5c58fdb12367526c6bc04b9186d0980c4b6fd48a44093e80f9b4206",
+                    "0x2e619a034be10e9aab294f1c77a480378e84782c8519449aef0c8f6952382bda"
+                ],
+                [
+                    [
+                        "0x2202954c0cdb43dc240d56c3a60d125dbc676f8d97bfeac5987500eb0ff4b9a1",
+                        "0x35f5b9d8bfba1341fe9fabef6f46d242e1b22c4006ed3ae3f240f0409b20799"
+                    ],
+                    [
+                        "0x13ef645aeaffda30d38c1df68d79d9682d3d002a388e5672fe9b9c7f3224acd7",
+                        "0x10a45a9a99cfaf9aef84ab40c5fdad411e800e24471f24ec76addb74b9e041af"
+                    ]
+                ],
+                [
+                    "0x1f72d009494e8694cf608c54131e7d565625d59e4637ea77cbf2620c719e8c77",
+                    "0x19ee17159b599f6f4b2294d4fb29760d2dc1b58adc0519ce546ad274928f6bc4"
+                ]
+            ]),
+            _ => panic!("unexpected depth: {}", depth),
         };
-        root = if is_right {
-            hash2(sibling, root)
-        } else {
-            hash2(root, sibling)
-        };
-        siblings.push(noir_field(sibling)?);
-        path_bits.push(noir_field(Field::from(u8::from(is_right)))?);
-    }
-
-    let mut inputs = InputMap::new();
-    inputs.insert("root".into(), noir_field(root)?);
-    inputs.insert(
-        "nullifier_hash".into(),
-        noir_field(generate_nullifier_hash(identity, external_nullifier_hash))?,
-    );
-    inputs.insert("signal_hash".into(), signal_hash);
-    inputs.insert("external_nullifier".into(), external_nullifier);
-    inputs.insert("identity_nullifier".into(), noir_field(identity.nullifier)?);
-    inputs.insert("identity_trapdoor".into(), noir_field(identity.trapdoor)?);
-    inputs.insert("siblings".into(), InputValue::Vec(siblings));
-    inputs.insert("path_bits".into(), InputValue::Vec(path_bits));
-    Ok(inputs)
-}
-
-/// Solves the witness with ACVM directly, so proving does not need `nargo`. Errors never include
-/// witness values: they are private inputs.
-fn solve_witness(
-    prover: &Prover,
-    inputs: &InputMap,
-) -> Result<WitnessMap<NoirElement>, ProofError> {
-    let initial_witness = prover
-        .witness_generator
-        .abi()
-        .encode(inputs, None)
-        .map_err(|_| ProofError::WitnessError("the inputs do not match the circuit ABI"))?;
-    let [circuit] = prover.program.functions.as_slice() else {
-        return Err(ProofError::WitnessError(
-            "expected a single-function circuit",
-        ));
-    };
-
-    let mut acvm = ACVM::new(
-        &Bn254BlackBoxSolver,
-        &circuit.opcodes,
-        initial_witness,
-        &prover.program.unconstrained_functions,
-        &circuit.assert_messages,
-    );
-    match acvm.solve() {
-        ACVMStatus::Solved => Ok(acvm.finalize()),
-        ACVMStatus::Failure(_) => Err(ProofError::UnsatisfiedConstraints),
-        ACVMStatus::InProgress
-        | ACVMStatus::RequiresForeignCall(_)
-        | ACVMStatus::RequiresAcirCall(_) => Err(ProofError::WitnessError(
-            "the circuit requires a foreign or ACIR call",
-        )),
+        assert_eq!(json, valid_values);
     }
 }
