@@ -13,17 +13,11 @@ categories.workspace = true
 [dependencies]
 # Internal
 semaphore-rs-utils.workspace = true
-semaphore-rs-ark-zkey.workspace = true
-semaphore-rs-ark-circom.workspace = true
-semaphore-rs-proof = { workspace = true, features = ["ark"] }
 semaphore-rs-poseidon.workspace = true
 semaphore-rs-hasher.workspace = true
 semaphore-rs-keccak.workspace = true
 semaphore-rs-trees.workspace = true
 semaphore-rs-storage.workspace = true
-semaphore-rs-depth-config.workspace = true
-semaphore-rs-depth-macros.workspace = true
-semaphore-rs-witness.workspace = true
 
 # 3rd Party
 bytemuck.workspace = true
@@ -45,11 +39,13 @@ zeroize.workspace = true
 
 # Ark
 ark-bn254.workspace = true
-ark-ec.workspace = true
-ark-ff.workspace = true
-ark-groth16.workspace = true
-ark-relations.workspace = true
-ark-std.workspace = true
+
+# ProveKit
+acvm.workspace = true
+bn254-blackbox-solver.workspace = true
+provekit-common.workspace = true
+provekit-prover.workspace = true
+provekit-verifier.workspace = true
 
 [dev-dependencies]
 serial_test.workspace = true
@@ -64,7 +60,8 @@ tracing-test.workspace = true
 
 [build-dependencies]
 color-eyre.workspace = true
-semaphore-rs-depth-config.workspace = true
+provekit-common.workspace = true
+provekit-r1cs-compiler.workspace = true
 
 [[bench]]
 name = "cascading_merkle_tree"
@@ -73,18 +70,3 @@ harness = false
 [[bench]]
 name = "lazy_merkle_tree"
 harness = false
-
-[features]
-default = []
-depth_16 = [
-    "semaphore-rs-depth-config/depth_16",
-    "semaphore-rs-depth-macros/depth_16",
-]
-depth_20 = [
-    "semaphore-rs-depth-config/depth_20",
-    "semaphore-rs-depth-macros/depth_20",
-]
-depth_30 = [
-    "semaphore-rs-depth-config/depth_30",
-    "semaphore-rs-depth-macros/depth_30",
-]
