@@ -29,6 +29,7 @@ allow = [
 ]
 
 [advisories]
+unmaintained = "all"
 ignore = [
   # Unmaintained `derivative`, pulled in by ark-crypto-primitives (still present in 0.6.0)
   "RUSTSEC-2024-0388",
