@@ -53,12 +53,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-build-
 
-      - name: Install nargo
-        uses: noir-lang/noirup@bedac8fbe6a059177c35e565f9f76db54a795976 # v0.1.5 https://github.com/noir-lang/noirup/releases/tag/v0.1.5
-        with:
-          # The `provekit` feature compiles the circuit at build time; ProveKit 1.0.3 requires this toolchain.
-          toolchain: v1.0.0-beta.26
-
       - name: Check
         run: cargo check --workspace --tests --benches --features depth_16,depth_20,depth_30,provekit
 
