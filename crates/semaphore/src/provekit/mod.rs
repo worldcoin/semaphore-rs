@@ -8,7 +8,7 @@ use acvm::{
 use ark_bn254::Fr;
 use bn254_blackbox_solver::Bn254BlackBoxSolver;
 use provekit_common::{
-    file::FileFormat, InputMap, InputValue, NoirElement, NoirProof, PublicInputs, WhirR1CSProof,
+    InputMap, InputValue, NoirElement, NoirProof, Prover, PublicInputs, WhirR1CSProof,
 };
 use provekit_prover::Prove;
 use provekit_verifier::Verify;
@@ -22,6 +22,7 @@ use crate::protocol::generate_nullifier_hash;
 use crate::Field;
 
 pub mod authentication;
+mod circuit;
 
 /// The Merkle tree depth of the circuit.
 pub const TREE_DEPTH: usize = 30;
@@ -44,115 +45,58 @@ pub enum ProofError {
     WitnessError(&'static str),
     #[error("Error producing proof: {0}")]
     ProvingError(String),
-    #[error("invalid ProveKit prover or verifier file: {0}")]
-    InvalidKey(String),
 }
 
-/// The circuit's ProveKit prover: a `.pkp` file.
-#[derive(Clone)]
-pub struct Prover(provekit_common::Prover);
-
-/// The circuit's ProveKit verifier: a `.pkv` file.
-#[derive(Clone)]
-pub struct Verifier(provekit_common::Verifier);
-
-fn load_key<T: FileFormat>(bytes: &[u8]) -> Result<T, ProofError> {
-    provekit_common::register_ntt();
-    provekit_common::file::deserialize(bytes).map_err(|e| ProofError::InvalidKey(format!("{e:#}")))
+/// Preloads the verifier to skip the lazy loading at first verification.
+pub fn warmup_for_verification() {
+    circuit::warmup_verifier();
 }
 
-impl Prover {
-    /// Loads a prover from the bytes of a `.pkp` file compiled from `noir/semaphore`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ProofError::InvalidKey`] if the bytes are not a ProveKit prover.
-    pub fn from_bytes(pkp: &[u8]) -> Result<Self, ProofError> {
-        load_key(pkp).map(Self)
-    }
-
-    /// Returns the prover embedded at build time, loading it on first use.
-    #[cfg(feature = "embed-provekit-prover")]
-    pub fn embedded() -> &'static Self {
-        static PROVER: once_cell::sync::Lazy<Prover> = once_cell::sync::Lazy::new(|| {
-            Prover::from_bytes(include_bytes!(concat!(env!("OUT_DIR"), "/semaphore.pkp")))
-                .expect("the embedded prover is valid")
-        });
-        &PROVER
-    }
-
-    /// Generates a semaphore proof with ProveKit
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`ProofError`] if an input is not a field element, the Merkle proof does not
-    /// have depth [`TREE_DEPTH`], or the inputs do not satisfy the circuit.
-    pub fn generate_proof(
-        &self,
-        identity: &Identity,
-        merkle_proof: &InclusionProof<Poseidon>,
-        external_nullifier_hash: Field,
-        signal_hash: Field,
-    ) -> Result<Proof, ProofError> {
-        let inputs = circuit_inputs(identity, merkle_proof, external_nullifier_hash, signal_hash)?;
-        let witness = solve_witness(&self.0, &inputs)?;
-        // Proving consumes the prover.
-        let proof = self
-            .0
-            .clone()
-            .prove_with_witness(witness)
-            .map_err(|e| ProofError::ProvingError(format!("{e:#}")))?;
-        Ok(Proof(proof.whir_r1cs_proof))
-    }
+/// Generates a semaphore proof with ProveKit
+///
+/// # Errors
+///
+/// Returns a [`ProofError`] if an input is not a field element, the Merkle proof does not have
+/// depth [`TREE_DEPTH`], or the inputs do not satisfy the circuit.
+pub fn generate_proof(
+    identity: &Identity,
+    merkle_proof: &InclusionProof<Poseidon>,
+    external_nullifier_hash: Field,
+    signal_hash: Field,
+) -> Result<Proof, ProofError> {
+    let inputs = circuit_inputs(identity, merkle_proof, external_nullifier_hash, signal_hash)?;
+    let prover = circuit::prover();
+    let witness = solve_witness(&prover, &inputs)?;
+    let proof = prover
+        .prove_with_witness(witness)
+        .map_err(|e| ProofError::ProvingError(format!("{e:#}")))?;
+    Ok(Proof(proof.whir_r1cs_proof))
 }
 
-impl Verifier {
-    /// Loads a verifier from the bytes of a `.pkv` file compiled from `noir/semaphore`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`ProofError::InvalidKey`] if the bytes are not a ProveKit verifier.
-    pub fn from_bytes(pkv: &[u8]) -> Result<Self, ProofError> {
-        load_key(pkv).map(Self)
+/// Verifies a given ProveKit semaphore proof
+///
+/// Returns `Ok(false)` for any proof that does not prove this statement, including a malformed
+/// one: ProveKit reports both the same way.
+///
+/// # Errors
+///
+/// Returns a [`ProofError`] if a public input is not a field element.
+pub fn verify_proof(
+    root: Field,
+    nullifier_hash: Field,
+    signal_hash: Field,
+    external_nullifier_hash: Field,
+    proof: &Proof,
+) -> Result<bool, ProofError> {
+    let mut public_inputs = Vec::with_capacity(4);
+    for input in [root, nullifier_hash, signal_hash, external_nullifier_hash] {
+        public_inputs.push(Fr::try_from(input)?);
     }
-
-    /// Returns the verifier embedded at build time, loading it on first use.
-    #[cfg(feature = "embed-provekit-verifier")]
-    pub fn embedded() -> &'static Self {
-        static VERIFIER: once_cell::sync::Lazy<Verifier> = once_cell::sync::Lazy::new(|| {
-            Verifier::from_bytes(include_bytes!(concat!(env!("OUT_DIR"), "/semaphore.pkv")))
-                .expect("the embedded verifier is valid")
-        });
-        &VERIFIER
-    }
-
-    /// Verifies a given ProveKit semaphore proof
-    ///
-    /// Returns `Ok(false)` for any proof that does not prove this statement, including a
-    /// malformed one: ProveKit reports both the same way.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`ProofError`] if a public input is not a field element.
-    pub fn verify_proof(
-        &self,
-        root: Field,
-        nullifier_hash: Field,
-        signal_hash: Field,
-        external_nullifier_hash: Field,
-        proof: &Proof,
-    ) -> Result<bool, ProofError> {
-        let mut public_inputs = Vec::with_capacity(4);
-        for input in [root, nullifier_hash, signal_hash, external_nullifier_hash] {
-            public_inputs.push(Fr::try_from(input)?);
-        }
-        let proof = NoirProof {
-            public_inputs: PublicInputs::from_vec(public_inputs),
-            whir_r1cs_proof: proof.0.clone(),
-        };
-        // Verifying consumes the verifier.
-        Ok(self.0.clone().verify(&proof).is_ok())
-    }
+    let proof = NoirProof {
+        public_inputs: PublicInputs::from_vec(public_inputs),
+        whir_r1cs_proof: proof.0.clone(),
+    };
+    Ok(circuit::verifier().verify(&proof).is_ok())
 }
 
 fn noir_field(value: Field) -> Result<InputValue, ProofError> {
@@ -211,7 +155,7 @@ fn circuit_inputs(
 /// Solves the witness with ACVM directly, so proving does not need `nargo`. Errors never include
 /// witness values: they are private inputs.
 fn solve_witness(
-    prover: &provekit_common::Prover,
+    prover: &Prover,
     inputs: &InputMap,
 ) -> Result<WitnessMap<NoirElement>, ProofError> {
     let initial_witness = prover
@@ -244,27 +188,6 @@ fn solve_witness(
 }
 
 #[cfg(test)]
-mod key_tests {
-    use super::*;
-
-    #[test]
-    fn test_rejects_invalid_keys() {
-        assert!(matches!(
-            Prover::from_bytes(b"not a key"),
-            Err(ProofError::InvalidKey(_))
-        ));
-        assert!(matches!(
-            Verifier::from_bytes(b"not a key"),
-            Err(ProofError::InvalidKey(_))
-        ));
-    }
-}
-
-#[cfg(all(
-    test,
-    feature = "embed-provekit-prover",
-    feature = "embed-provekit-verifier"
-))]
 mod tests {
     use std::thread::spawn;
 
@@ -299,14 +222,13 @@ mod tests {
     fn prove(member: &Member, external_nullifier: &[u8], signal: &[u8]) -> (Proof, [Field; 4]) {
         let signal_hash = hash_to_field(signal);
         let external_nullifier_hash = hash_to_field(external_nullifier);
-        let proof = Prover::embedded()
-            .generate_proof(
-                &member.identity,
-                &member.tree.proof(INDEX),
-                external_nullifier_hash,
-                signal_hash,
-            )
-            .expect("a member can prove");
+        let proof = generate_proof(
+            &member.identity,
+            &member.tree.proof(INDEX),
+            external_nullifier_hash,
+            signal_hash,
+        )
+        .expect("a member can prove");
         let nullifier_hash = generate_nullifier_hash(&member.identity, external_nullifier_hash);
         (
             proof,
@@ -320,9 +242,7 @@ mod tests {
     }
 
     fn verify(proof: &Proof, [root, nullifier, signal, external]: [Field; 4]) -> bool {
-        Verifier::embedded()
-            .verify_proof(root, nullifier, signal, external, proof)
-            .expect("inputs are field elements")
+        verify_proof(root, nullifier, signal, external, proof).expect("inputs are field elements")
     }
 
     #[test]
@@ -333,19 +253,17 @@ mod tests {
         let external_nullifier_hash = hash_to_field(b"appId");
         let nullifier_hash = generate_nullifier_hash(&id, external_nullifier_hash);
 
-        let proof = Prover::embedded()
-            .generate_authentication_proof(&id, external_nullifier_hash, signal_hash)
-            .unwrap();
+        let proof =
+            authentication::generate_proof(&id, external_nullifier_hash, signal_hash).unwrap();
 
-        let success = Verifier::embedded()
-            .verify_authentication_proof(
-                id.commitment(),
-                nullifier_hash,
-                signal_hash,
-                external_nullifier_hash,
-                &proof,
-            )
-            .unwrap();
+        let success = authentication::verify_proof(
+            id.commitment(),
+            nullifier_hash,
+            signal_hash,
+            external_nullifier_hash,
+            &proof,
+        )
+        .unwrap();
         assert!(success);
     }
 
@@ -387,8 +305,7 @@ mod tests {
         let outsider = Identity::from_secret(&mut secret, None);
         // The outsider's commitment with a member's path does not lead to the tree's root.
         let merkle_proof = tree.proof(INDEX);
-        let proof = Prover::embedded()
-            .generate_proof(&outsider, &merkle_proof, Field::from(1), Field::from(2))
+        let proof = generate_proof(&outsider, &merkle_proof, Field::from(1), Field::from(2))
             .expect("the circuit computes the root from the outsider's commitment");
         let nullifier_hash = generate_nullifier_hash(&outsider, Field::from(1));
         assert!(!verify(
@@ -402,19 +319,14 @@ mod tests {
         let mut secret = *b"hello";
         let identity = Identity::from_secret(&mut secret, None);
         let tree = LazyPoseidonTree::new(16, Field::from(0)).derived();
-        let result = Prover::embedded().generate_proof(
-            &identity,
-            &tree.proof(0),
-            Field::from(1),
-            Field::from(2),
-        );
+        let result = generate_proof(&identity, &tree.proof(0), Field::from(1), Field::from(2));
         assert!(matches!(result, Err(ProofError::UnsupportedDepth(16))));
     }
 
     #[test]
     fn test_rejects_non_canonical_inputs() {
         let member = member(b"hello");
-        let result = Prover::embedded().generate_proof(
+        let result = generate_proof(
             &member.identity,
             &member.tree.proof(INDEX),
             MODULUS,
@@ -423,8 +335,7 @@ mod tests {
         assert!(matches!(result, Err(ProofError::ToFieldError(_))));
 
         let (proof, [root, nullifier, signal, external]) = prove(&member, b"appId", b"xxx");
-        let result =
-            Verifier::embedded().verify_proof(root, nullifier, signal + MODULUS, external, &proof);
+        let result = verify_proof(root, nullifier, signal + MODULUS, external, &proof);
         assert!(matches!(result, Err(ProofError::ToFieldError(_))));
     }
 

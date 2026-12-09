@@ -12,7 +12,7 @@ semaphore = { git = "https://github.com/worldcoin/semaphore-rs" }
 
 ## ProveKit backend
 
-The `provekit` feature adds the `provekit` module, which proves a [Noir](https://noir-lang.org) port of the circuit (`noir/semaphore`, tree depth 30) with [ProveKit](https://github.com/worldfnd/ProveKit) instead of Groth16. Identities, trees and nullifier hashes are the same. Load the prover and verifier with `Prover::from_bytes` and `Verifier::from_bytes`, or embed them with the `embed-provekit-prover` and `embed-provekit-verifier` features and use `Prover::embedded` and `Verifier::embedded`. Embedding compiles the circuit, which needs `nargo` 1.0.0-beta.26 on `PATH`: `noirup --version v1.0.0-beta.26`.
+The `provekit` feature adds the `provekit` module, which proves a [Noir](https://noir-lang.org) port of the circuit (`noir/semaphore`, tree depth 30) with [ProveKit](https://github.com/worldfnd/ProveKit) instead of Groth16. Identities, trees and nullifier hashes are the same. Building it needs `nargo` 1.0.0-beta.26 on `PATH`: `noirup --version v1.0.0-beta.26`.
 
 ## Building semaphore circuits
 

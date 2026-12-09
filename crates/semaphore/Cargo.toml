@@ -86,18 +86,15 @@ harness = false
 [features]
 default = []
 # Proving and verifying with ProveKit and the Noir circuit in `noir/semaphore`, in the `provekit`
-# module. Load the prover and verifier with `Prover::from_bytes` and `Verifier::from_bytes`.
+# module. Building needs nargo 1.0.0-beta.26.
 provekit = [
     "dep:acvm",
     "dep:bn254-blackbox-solver",
     "dep:provekit-common",
     "dep:provekit-prover",
+    "dep:provekit-r1cs-compiler",
     "dep:provekit-verifier",
 ]
-# Compile the circuit and embed its prover or verifier, for `Prover::embedded` and
-# `Verifier::embedded`. Building needs nargo 1.0.0-beta.26.
-embed-provekit-prover = ["provekit", "dep:provekit-r1cs-compiler"]
-embed-provekit-verifier = ["provekit", "dep:provekit-r1cs-compiler"]
 depth_16 = [
     "semaphore-rs-depth-config/depth_16",
     "semaphore-rs-depth-macros/depth_16",

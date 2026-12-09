@@ -27,7 +27,7 @@ fn main() -> Result<()> {
         }
     }
 
-    #[cfg(any(feature = "embed-provekit-prover", feature = "embed-provekit-verifier"))]
+    #[cfg(feature = "provekit")]
     provekit::build(&manifest_dir)?;
 
     Ok(())
@@ -35,7 +35,7 @@ fn main() -> Result<()> {
 
 /// Compiles the Noir circuit with the pinned nargo and writes its ProveKit prover and verifier to
 /// `OUT_DIR`, so every builder embeds keys derived from the checked-in circuit source.
-#[cfg(any(feature = "embed-provekit-prover", feature = "embed-provekit-verifier"))]
+#[cfg(feature = "provekit")]
 mod provekit {
     use std::{
         env, fs,
