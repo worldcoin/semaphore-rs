@@ -1,0 +1,4 @@
+target/
+# Nargo input files hold identity secrets; only the manifest is tracked.
+/*.toml
+!/Nargo.toml

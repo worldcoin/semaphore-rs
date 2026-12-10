@@ -1,0 +1,12 @@
+[package]
+name = "semaphore"
+type = "bin"
+description = "Semaphore membership circuit at depth 30, compatible with the circomlib Poseidon identity commitments, trees and nullifiers of semaphore-rs 0.6."
+license = "MIT"
+# ProveKit 1.0.3 needs exactly 1.0.0-beta.26, which the Noir workflow installs. Nargo drops the
+# pre-release tag before matching, so this only rules out versions other than 1.0.0.
+compiler_version = "=1.0.0"
+
+[dependencies]
+# The Noir workflow checks this tag still resolves to the reviewed commit (POSEIDON_COMMIT).
+poseidon = { tag = "v0.4.0", git = "https://github.com/noir-lang/poseidon" }
