@@ -116,7 +116,9 @@ fn circuit_inputs(
     if depth != TREE_DEPTH {
         return Err(ProofError::UnsupportedDepth(depth));
     }
-    // Checked before hashing: Poseidon panics on a value that is not a field element.
+    // Every value is checked before it is hashed: Poseidon panics on one that is not a field element.
+    let identity_nullifier = noir_field(identity.nullifier)?;
+    let identity_trapdoor = noir_field(identity.trapdoor)?;
     let external_nullifier = noir_field(external_nullifier_hash)?;
     let signal_hash = noir_field(signal_hash)?;
 
@@ -128,12 +130,12 @@ fn circuit_inputs(
             Branch::Left(sibling) => (*sibling, false),
             Branch::Right(sibling) => (*sibling, true),
         };
+        siblings.push(noir_field(sibling)?);
         root = if is_right {
             hash2(sibling, root)
         } else {
             hash2(root, sibling)
         };
-        siblings.push(noir_field(sibling)?);
         path_bits.push(noir_field(Field::from(u8::from(is_right)))?);
     }
 
@@ -145,8 +147,8 @@ fn circuit_inputs(
     );
     inputs.insert("signal_hash".into(), signal_hash);
     inputs.insert("external_nullifier".into(), external_nullifier);
-    inputs.insert("identity_nullifier".into(), noir_field(identity.nullifier)?);
-    inputs.insert("identity_trapdoor".into(), noir_field(identity.trapdoor)?);
+    inputs.insert("identity_nullifier".into(), identity_nullifier);
+    inputs.insert("identity_trapdoor".into(), identity_trapdoor);
     inputs.insert("siblings".into(), InputValue::Vec(siblings));
     inputs.insert("path_bits".into(), InputValue::Vec(path_bits));
     Ok(inputs)
@@ -337,6 +339,41 @@ mod tests {
         let (proof, [root, nullifier, signal, external]) = prove(&member, b"appId", b"xxx");
         let result = verify_proof(root, nullifier, signal + MODULUS, external, &proof);
         assert!(matches!(result, Err(ProofError::ToFieldError(_))));
+
+        let result = authentication::verify_proof(MODULUS, nullifier, signal, external, &proof);
+        assert!(matches!(result, Err(ProofError::ToFieldError(_))));
+    }
+
+    /// Poseidon panics on a value that is not a field element, so each must be rejected before
+    /// it is hashed.
+    #[test]
+    fn test_rejects_non_canonical_private_inputs() {
+        let member = member(b"hello");
+        let generate = |identity: &Identity, merkle_proof| {
+            generate_proof(identity, merkle_proof, Field::from(1), Field::from(2))
+        };
+
+        // U256 deserialization does not check the field modulus.
+        let mut json = serde_json::to_value(member.tree.proof(INDEX)).unwrap();
+        json[0]["Right"] = serde_json::to_value(MODULUS).unwrap();
+        let merkle_proof: InclusionProof<Poseidon> = serde_json::from_value(json).unwrap();
+        let result = generate(&member.identity, &merkle_proof);
+        assert!(matches!(result, Err(ProofError::ToFieldError(_))));
+
+        let merkle_proof = member.tree.proof(INDEX);
+        for identity in [
+            Identity {
+                nullifier: MODULUS,
+                ..member.identity.clone()
+            },
+            Identity {
+                trapdoor: MODULUS,
+                ..member.identity.clone()
+            },
+        ] {
+            let result = generate(&identity, &merkle_proof);
+            assert!(matches!(result, Err(ProofError::ToFieldError(_))));
+        }
     }
 
     #[test]

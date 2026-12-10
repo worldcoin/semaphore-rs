@@ -21,6 +21,8 @@ pub fn verify_proof(
     ext_nullifier_hash: Field,
     proof: &Proof,
 ) -> Result<bool, ProofError> {
+    // Checked before hashing: Poseidon panics on a value that is not a field element.
+    ark_bn254::Fr::try_from(id_commitment)?;
     let root = authentication_root(TREE_DEPTH, id_commitment);
     super::verify_proof(root, nullifier_hash, signal_hash, ext_nullifier_hash, proof)
 }

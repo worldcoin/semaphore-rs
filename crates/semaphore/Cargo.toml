@@ -9,6 +9,8 @@ authors.workspace = true
 description.workspace = true
 keywords.workspace = true
 categories.workspace = true
+# Nargo writes build output and input files, which hold identity secrets, next to the circuit.
+exclude = ["noir/semaphore/target/", "noir/semaphore/*.toml", "!noir/semaphore/Nargo.toml"]
 
 [dependencies]
 # Internal
