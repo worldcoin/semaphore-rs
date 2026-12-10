@@ -326,20 +326,27 @@ mod tests {
     }
 
     #[test]
-    fn test_rejects_non_canonical_inputs() {
+    fn test_rejects_non_canonical_public_inputs() {
         let member = member(b"hello");
-        let result = generate_proof(
-            &member.identity,
-            &member.tree.proof(INDEX),
-            MODULUS,
-            Field::from(2),
-        );
-        assert!(matches!(result, Err(ProofError::ToFieldError(_))));
+        let merkle_proof = member.tree.proof(INDEX);
+        for [external, signal] in [[MODULUS, Field::from(2)], [Field::from(1), MODULUS]] {
+            let result = generate_proof(&member.identity, &merkle_proof, external, signal);
+            assert!(matches!(result, Err(ProofError::ToFieldError(_))));
+        }
 
-        let (proof, [root, nullifier, signal, external]) = prove(&member, b"appId", b"xxx");
-        let result = verify_proof(root, nullifier, signal + MODULUS, external, &proof);
-        assert!(matches!(result, Err(ProofError::ToFieldError(_))));
+        let (proof, statement) = prove(&member, b"appId", b"xxx");
+        for index in 0..statement.len() {
+            let mut inputs = statement;
+            inputs[index] += MODULUS;
+            let [root, nullifier, signal, external] = inputs;
+            let result = verify_proof(root, nullifier, signal, external, &proof);
+            assert!(
+                matches!(result, Err(ProofError::ToFieldError(_))),
+                "accepted input {index} + MODULUS"
+            );
+        }
 
+        let [_, nullifier, signal, external] = statement;
         let result = authentication::verify_proof(MODULUS, nullifier, signal, external, &proof);
         assert!(matches!(result, Err(ProofError::ToFieldError(_))));
     }
@@ -349,16 +356,27 @@ mod tests {
     #[test]
     fn test_rejects_non_canonical_private_inputs() {
         let member = member(b"hello");
-        let generate = |identity: &Identity, merkle_proof| {
+        fn generate(
+            identity: &Identity,
+            merkle_proof: &InclusionProof<Poseidon>,
+        ) -> Result<Proof, ProofError> {
             generate_proof(identity, merkle_proof, Field::from(1), Field::from(2))
-        };
+        }
 
-        // U256 deserialization does not check the field modulus.
-        let mut json = serde_json::to_value(member.tree.proof(INDEX)).unwrap();
-        json[0]["Right"] = serde_json::to_value(MODULUS).unwrap();
-        let merkle_proof: InclusionProof<Poseidon> = serde_json::from_value(json).unwrap();
-        let result = generate(&member.identity, &merkle_proof);
-        assert!(matches!(result, Err(ProofError::ToFieldError(_))));
+        // U256 deserialization does not check the field modulus. Index 5 starts with a right
+        // child, then a left one, so both orders are covered.
+        for level in 0..2 {
+            let mut json = serde_json::to_value(member.tree.proof(INDEX)).unwrap();
+            let branch = json[level].as_object_mut().unwrap();
+            let sibling = branch.values_mut().next().unwrap();
+            *sibling = serde_json::to_value(MODULUS).unwrap();
+            let merkle_proof: InclusionProof<Poseidon> = serde_json::from_value(json).unwrap();
+            let result = generate(&member.identity, &merkle_proof);
+            assert!(
+                matches!(result, Err(ProofError::ToFieldError(_))),
+                "accepted sibling {level}"
+            );
+        }
 
         let merkle_proof = member.tree.proof(INDEX);
         for identity in [
