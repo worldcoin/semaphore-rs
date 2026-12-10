@@ -35,4 +35,6 @@ ignore = [
   "RUSTSEC-2024-0388",
   # Unmaintained `paste`, pulled in by ark-ff, alloy-primitives and ruint
   "RUSTSEC-2024-0436",
+  # Unmaintained `atomic-polyfill`, pulled in by postcard (heapless 0.7) via provekit-common
+  "RUSTSEC-2023-0089",
 ]

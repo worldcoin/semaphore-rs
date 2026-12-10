@@ -18,11 +18,13 @@ fn empty_hashes(depth: usize) -> Vec<Field> {
     empty
 }
 
-fn authentication_merkle_proof(depth: usize) -> InclusionProof<semaphore_rs_poseidon::Poseidon> {
+pub(crate) fn authentication_merkle_proof(
+    depth: usize,
+) -> InclusionProof<semaphore_rs_poseidon::Poseidon> {
     InclusionProof(empty_hashes(depth).into_iter().map(Branch::Left).collect())
 }
 
-fn authentication_root(depth: usize, id_commitment: Field) -> Field {
+pub(crate) fn authentication_root(depth: usize, id_commitment: Field) -> Field {
     empty_hashes(depth).into_iter().fold(id_commitment, hash2)
 }
 

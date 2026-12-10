@@ -78,6 +78,14 @@ memmap2 = "0.9"
 flame = "0.2"
 flamer = "0.5"
 
+# ProveKit: the same exact pins as world-id-protocol, so WalletKit resolves a single copy.
+provekit-common = "=1.0.3"
+provekit-prover = { version = "=1.0.3", default-features = false, features = ["parallel"] }
+provekit-r1cs-compiler = "=1.0.3"
+provekit-verifier = "=1.0.3"
+acvm = { package = "provekit_acvm", version = "=1.0.0-beta.26" }
+bn254-blackbox-solver = { package = "provekit_bn254_blackbox_solver", version = "=1.0.0-beta.26" }
+
 # WASM
 wasm-bindgen = "0.2"
 js-sys = "0.3"
@@ -119,3 +127,17 @@ opt-level = 3
 # while having neglible impact on incremental build times.
 [profile.dev.package."*"]
 opt-level = 3
+
+# ProveKit checks a debugging-only transcript pattern that is not serialized, so debug assertions
+# reject every deserialized proof. WalletKit sets the same.
+[profile.dev.package.provekit-common]
+debug-assertions = false
+
+[profile.dev.package.provekit-whir]
+debug-assertions = false
+
+[profile.dev.package.provekit-verifier]
+debug-assertions = false
+
+[profile.dev.package.provekit-prover]
+debug-assertions = false

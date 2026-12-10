@@ -54,16 +54,16 @@ jobs:
             ${{ runner.os }}-cargo-build-
 
       - name: Check
-        run: cargo check --workspace --tests --benches --features depth_16,depth_20,depth_30
+        run: cargo check --workspace --tests --benches --features depth_16,depth_20,depth_30,provekit
 
       - name: Check Formatting
         run: cargo fmt --all -- --check
 
       - name: Run Clippy
-        run: cargo clippy --all-targets --features depth_16,depth_20,depth_30
+        run: cargo clippy --all-targets --features depth_16,depth_20,depth_30,provekit
 
       - name: Run test
-        run: cargo test --workspace --features depth_16,depth_20,depth_30
+        run: cargo test --workspace --features depth_16,depth_20,depth_30,provekit
 
   wasm:
     name: WASM Check

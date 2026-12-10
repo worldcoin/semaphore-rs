@@ -10,6 +10,7 @@ permissions:
   contents: read
 
 env:
+  RUST_VERSION: 1.94.0
   # Commit of the `poseidon` v0.4.0 tag in crates/semaphore/noir/semaphore/Nargo.toml.
   POSEIDON_COMMIT: e105cdd5c79c222860d53c5dfdb8fa8012b291c0
 
@@ -17,7 +18,7 @@ jobs:
   semaphore:
     name: Noir (semaphore)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 https://github.com/actions/checkout/releases/tag/v7.0.1
         with:
@@ -40,3 +41,13 @@ jobs:
             echo "::error::poseidon v0.4.0 resolved to $resolved, expected $POSEIDON_COMMIT"
             exit 1
           fi
+
+      - name: Set up Rust
+        run: rustup update "$RUST_VERSION" && rustup default "$RUST_VERSION"
+
+      # The keys are committed so that building the `provekit` feature needs no nargo.
+      - name: Check the committed ProveKit keys
+        run: |
+          (cd crates/semaphore/noir/semaphore && nargo compile)
+          cargo run -p semaphore-rs --features provekit --example provekit_keys
+          git diff --exit-code -- crates/semaphore/assets/30

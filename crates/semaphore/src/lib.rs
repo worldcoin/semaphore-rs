@@ -7,6 +7,8 @@ pub mod identity;
 pub mod packed_proof;
 pub mod poseidon_tree;
 pub mod protocol;
+#[cfg(feature = "provekit")]
+pub mod provekit;
 
 pub use semaphore_rs_depth_config::get_supported_depths;
 
