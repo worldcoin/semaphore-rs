@@ -14,7 +14,6 @@ use provekit_prover::Prove;
 use provekit_verifier::Verify;
 use semaphore_rs_poseidon::{poseidon::hash2, Poseidon};
 use semaphore_rs_trees::{Branch, InclusionProof};
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::identity::Identity;
@@ -23,13 +22,18 @@ use crate::Field;
 
 pub mod authentication;
 mod circuit;
+mod encoding;
+
+pub use encoding::ProofDecodeError;
 
 /// The Merkle tree depth of the circuit.
 pub const TREE_DEPTH: usize = 30;
 
 /// A ProveKit proof of a Semaphore statement.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(transparent)]
+///
+/// Serde encodes it as the bytes of [`Proof::to_bytes`]: one standard base64 string in
+/// human-readable formats such as JSON, and a byte string in binary formats.
+#[derive(Clone, Debug)]
 pub struct Proof(WhirR1CSProof);
 
 #[derive(Error, Debug)]
@@ -288,9 +292,18 @@ mod tests {
     #[test]
     fn test_proof_serde_round_trip() {
         let (proof, statement) = prove(&member(b"hello"), b"appId", b"xxx");
-        let json = serde_json::to_string(&proof).unwrap();
-        let proof: Proof = serde_json::from_str(&json).unwrap();
-        assert!(verify(&proof, statement));
+        let bytes = proof.to_bytes();
+
+        let json = serde_json::to_value(&proof).unwrap();
+        assert!(json.is_string());
+        let from_json: Proof = serde_json::from_value(json).unwrap();
+        assert_eq!(from_json.to_bytes(), bytes);
+        assert!(verify(&from_json, statement));
+
+        let binary = postcard::to_allocvec(&proof).unwrap();
+        assert!(binary.len() <= bytes.len() + 3, "{} bytes", binary.len());
+        let from_binary: Proof = postcard::from_bytes(&binary).unwrap();
+        assert!(verify(&from_binary, statement));
     }
 
     #[test]
