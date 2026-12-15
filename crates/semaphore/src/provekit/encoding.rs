@@ -90,7 +90,8 @@ impl<'de> Deserialize<'de> for Proof {
         if deserializer.is_human_readable() {
             deserializer.deserialize_str(ProofVisitor)
         } else {
-            deserializer.deserialize_bytes(ProofVisitor)
+            // ciborium's `deserialize_bytes` only reads byte strings that fit its scratch buffer.
+            deserializer.deserialize_byte_buf(ProofVisitor)
         }
     }
 }
@@ -153,6 +154,17 @@ mod test {
         // postcard frames the byte string with a 2-byte varint length.
         assert_eq!(encoded.len(), original.to_bytes().len() + 2);
         let decoded: Proof = postcard::from_bytes(&encoded).unwrap();
+        assert_eq!(parts(&decoded), parts(&original));
+    }
+
+    #[test]
+    fn test_cbor_round_trip_at_proof_size() {
+        let original = proof(&[7; 17_024], &[8; 268_360]);
+        let mut encoded = Vec::new();
+        ciborium::into_writer(&original, &mut encoded).unwrap();
+        // A CBOR byte string of this length has a 5-byte header.
+        assert_eq!(encoded.len(), original.to_bytes().len() + 5);
+        let decoded: Proof = ciborium::from_reader(encoded.as_slice()).unwrap();
         assert_eq!(parts(&decoded), parts(&original));
     }
 

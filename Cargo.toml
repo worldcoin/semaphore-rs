@@ -52,6 +52,7 @@ num-traits = "0.2.19"
 once_cell = "1.8"
 # Default features pull in heapless 0.7 -> atomic-polyfill (RUSTSEC-2023-0089).
 postcard = { version = "1", default-features = false }
+ciborium = "0.2"
 # The proof encoding; the same major version as provekit-common uses.
 base64 = "0.22"
 proptest = "1.0"
