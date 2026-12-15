@@ -31,8 +31,8 @@ pub const TREE_DEPTH: usize = 30;
 
 /// A ProveKit proof of a Semaphore statement.
 ///
-/// Serde encodes it as the bytes of [`Proof::to_bytes`]: one standard base64 string in
-/// human-readable formats such as JSON, and a byte string in binary formats.
+/// Serde encodes it as the bytes of [`Proof::to_bytes`]: one `prvk1_`-prefixed standard base64
+/// string in human-readable formats such as JSON, and a byte string in binary formats.
 #[derive(Clone, Debug)]
 pub struct Proof(WhirR1CSProof);
 

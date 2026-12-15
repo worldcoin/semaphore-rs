@@ -12,7 +12,7 @@ semaphore = { git = "https://github.com/worldcoin/semaphore-rs" }
 
 ## ProveKit backend
 
-The `provekit` feature adds the `provekit` module, which proves a [Noir](https://noir-lang.org) port of the circuit (`noir/semaphore`, tree depth 30) with [ProveKit](https://github.com/worldfnd/ProveKit) instead of Groth16. Identities, trees and nullifier hashes are the same. Its prover and verifier are committed in `assets/30`, so building it needs no `nargo`. After changing the circuit, regenerate them with `nargo` 1.0.0-beta.26 (`noirup --version v1.0.0-beta.26`): run `nargo compile` in `noir/semaphore`, then `cargo run -p semaphore-rs --features provekit --example provekit_keys`. A `provekit::Proof` is encoded by `Proof::to_bytes`, and serde writes those bytes as one base64 string in JSON and as a byte string in binary formats.
+The `provekit` feature adds the `provekit` module, which proves a [Noir](https://noir-lang.org) port of the circuit (`noir/semaphore`, tree depth 30) with [ProveKit](https://github.com/worldfnd/ProveKit) instead of Groth16. Identities, trees and nullifier hashes are the same. Its prover and verifier are committed in `assets/30`, so building it needs no `nargo`. After changing the circuit, regenerate them with `nargo` 1.0.0-beta.26 (`noirup --version v1.0.0-beta.26`): run `nargo compile` in `noir/semaphore`, then `cargo run -p semaphore-rs --features provekit --example provekit_keys`. A `provekit::Proof` is encoded by `Proof::to_bytes`, and serde writes those bytes as one `prvk1_`-prefixed base64 string in JSON and as a byte string in binary formats.
 
 ## Building semaphore circuits
 
