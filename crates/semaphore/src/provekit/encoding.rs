@@ -12,6 +12,7 @@ use super::Proof;
 
 const LEN_PREFIX: usize = size_of::<u32>();
 
+/// Bytes that are not a [`Proof`] encoded by [`Proof::to_bytes`].
 #[derive(Error, Debug, PartialEq, Eq)]
 pub enum ProofDecodeError {
     #[error("the encoded proof is {0} bytes, shorter than its {LEN_PREFIX}-byte length prefix")]
@@ -43,7 +44,8 @@ impl Proof {
     ///
     /// # Errors
     ///
-    /// Returns a [`ProofDecodeError`] if the bytes are too short for their length prefix.
+    /// Returns a [`ProofDecodeError`] if the bytes are shorter than the length prefix, or than the
+    /// narg string length it declares.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ProofDecodeError> {
         let (prefix, rest) = bytes
             .split_first_chunk::<LEN_PREFIX>()
@@ -134,10 +136,14 @@ mod test {
 
     #[test]
     fn test_json_is_one_base64_string() {
-        let json = serde_json::to_value(proof(&[1, 2, 3], &[4, 5])).unwrap();
-        assert_eq!(json, serde_json::json!("AwAAAAECAwQF"));
-        let decoded: Proof = serde_json::from_value(json).unwrap();
-        assert_eq!(parts(&decoded), (&[1, 2, 3][..], &[4, 5][..]));
+        let original = proof(&[1, 2, 3], &[0xff; 4]);
+        let json = serde_json::to_string(&original).unwrap();
+        assert_eq!(json, r#""AwAAAAECA/////8=""#);
+        // Some JSON encoders escape `/`, which then reaches the visitor as an owned string.
+        for json in [json.clone(), json.replace('/', "\\/")] {
+            let decoded: Proof = serde_json::from_str(&json).unwrap();
+            assert_eq!(parts(&decoded), parts(&original), "{json}");
+        }
     }
 
     #[test]

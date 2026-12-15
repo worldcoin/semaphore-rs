@@ -303,6 +303,7 @@ mod tests {
         let binary = postcard::to_allocvec(&proof).unwrap();
         assert!(binary.len() <= bytes.len() + 3, "{} bytes", binary.len());
         let from_binary: Proof = postcard::from_bytes(&binary).unwrap();
+        assert_eq!(from_binary.to_bytes(), bytes);
         assert!(verify(&from_binary, statement));
     }
 
