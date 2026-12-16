@@ -7,14 +7,12 @@ use acvm::{
 };
 use ark_bn254::Fr;
 use bn254_blackbox_solver::Bn254BlackBoxSolver;
-use provekit_common::{
-    InputMap, InputValue, NoirElement, NoirProof, Prover, PublicInputs, WhirR1CSProof,
-};
+use provekit_common::{InputMap, InputValue, NoirElement, NoirProof, Prover, PublicInputs};
 use provekit_prover::Prove;
 use provekit_verifier::Verify;
 use semaphore_rs_poseidon::{poseidon::hash2, Poseidon};
 use semaphore_rs_trees::{Branch, InclusionProof};
-use serde::{Deserialize, Serialize};
+use serde::{de::Error as _, Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
 
 use crate::identity::Identity;
@@ -28,9 +26,27 @@ mod circuit;
 pub const TREE_DEPTH: usize = 30;
 
 /// A ProveKit proof of a Semaphore statement.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Proof(WhirR1CSProof);
+///
+/// Serde encodes it as one opaque string, ProveKit's [`NoirProof::encode`] form. Its public inputs
+/// are ignored: [`verify_proof`] checks the proof against the statement it is given.
+#[derive(Clone, Debug)]
+pub struct Proof(NoirProof);
+
+impl Serialize for Proof {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let encoded = self.0.encode().map_err(serde::ser::Error::custom)?;
+        serializer.serialize_str(&encoded)
+    }
+}
+
+impl<'de> Deserialize<'de> for Proof {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let encoded = String::deserialize(deserializer)?;
+        NoirProof::decode(&encoded)
+            .map(Self)
+            .map_err(|e| D::Error::custom(format!("{e:#}")))
+    }
+}
 
 #[derive(Error, Debug)]
 pub enum ProofError {
@@ -70,7 +86,7 @@ pub fn generate_proof(
     let proof = prover
         .prove_with_witness(witness)
         .map_err(|e| ProofError::ProvingError(format!("{e:#}")))?;
-    Ok(Proof(proof.whir_r1cs_proof))
+    Ok(Proof(proof))
 }
 
 /// Verifies a given ProveKit semaphore proof
@@ -94,7 +110,7 @@ pub fn verify_proof(
     }
     let proof = NoirProof {
         public_inputs: PublicInputs::from_vec(public_inputs),
-        whir_r1cs_proof: proof.0.clone(),
+        whir_r1cs_proof: proof.0.whir_r1cs_proof.clone(),
     };
     Ok(circuit::verifier().verify(&proof).is_ok())
 }
@@ -288,9 +304,26 @@ mod tests {
     #[test]
     fn test_proof_serde_round_trip() {
         let (proof, statement) = prove(&member(b"hello"), b"appId", b"xxx");
+        let encoded = proof.0.encode().unwrap();
         let json = serde_json::to_string(&proof).unwrap();
-        let proof: Proof = serde_json::from_str(&json).unwrap();
-        assert!(verify(&proof, statement));
+        assert_eq!(json, format!("\"{encoded}\""));
+        let decoded: Proof = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.0.encode().unwrap(), encoded);
+        assert!(verify(&decoded, statement));
+        let from_value: Proof =
+            serde_json::from_value(serde_json::to_value(&proof).unwrap()).unwrap();
+        assert_eq!(from_value.0.encode().unwrap(), encoded);
+
+        for malformed in [
+            r#""not a proof""#,
+            r#""AQID""#,
+            r#"{"narg_string":"","hints":""}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<Proof>(malformed).is_err(),
+                "accepted {malformed}"
+            );
+        }
     }
 
     #[test]
